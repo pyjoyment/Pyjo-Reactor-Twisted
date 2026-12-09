@@ -423,7 +423,7 @@ docs = [{ name = "sphinx", marker = "python_full_version >= '3.14'", specifier =
 [[package]]
 name = "pyjoyment"
 version = "0.5.1.dev1"
-source = { git = "https://github.com/pyjoyment/Pyjoyment?branch=main#d859c8bef15f71d7ffdef53ccba6fa910b2d4ce7" }
+source = { git = "https://github.com/pyjoyment/Pyjoyment?branch=main#215e9fa9b9b2c35164e22b15a76b6a9665d40969" }
 
 [[package]]
 name = "requests"
