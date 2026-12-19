@@ -69,6 +69,20 @@ runs. :meth:`Pyjo.Promise.Pyjo_Promise.wait` returns right away there, and
 :meth:`Pyjo.IOLoop.Pyjo_IOLoop.start` raises ``Pyjo.IOLoop already running``,
 as in a loop of asyncio that runs with :mod:`Pyjo.Reactor.Asyncio`.
 
+A coroutine of Pyjoyment, as an ``async def`` action, subscriber, hook, timer
+or callback of ``then``, runs as :meth:`Pyjo.Reactor.Pyjo_Reactor.run_coroutine`
+of the base class runs it, and awaits the promises of Pyjoyment, and a
+coroutine of Twisted, as one of ``Deferred.fromCoroutine`` or
+``ensureDeferred``, awaits a ``Deferred``; neither awaits the other. A
+``Deferred`` passes its value to a promise with ``addCallbacks``, and a promise
+to a ``Deferred`` with ``then``::
+
+    promise = Pyjo.Promise.new()
+    d.addCallbacks(promise.resolve, lambda failure: promise.reject(failure.value))
+
+    d = defer.Deferred()
+    promise.then(d.callback, d.errback)
+
 Events
 ------
 
