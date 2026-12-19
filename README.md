@@ -58,6 +58,31 @@ reactor that runs: `Pyjo.IOLoop.is_running()` is true, `Pyjo.IOLoop.start()`
 raises `Pyjo.IOLoop already running`, and `wait()` of a promise returns right
 away, so a callback takes its value with `then`.
 
+An `async def` action, subscriber, hook, timer or callback of `then` of
+Pyjoyment awaits the promises of Pyjoyment, and a coroutine of Twisted, as one
+of `Deferred.fromCoroutine` or `ensureDeferred`, awaits a `Deferred`; neither
+awaits the other. A `Deferred` and a promise pass their values to each other:
+
+```python
+import Pyjo.Promise
+
+from twisted.internet import defer
+
+
+def promise_of(d):
+    # A Deferred for a coroutine of Pyjoyment
+    promise = Pyjo.Promise.new()
+    d.addCallbacks(promise.resolve, lambda failure: promise.reject(failure.value))
+    return promise
+
+
+def deferred_of(promise):
+    # A promise for a coroutine of Twisted
+    d = defer.Deferred()
+    promise.then(d.callback, d.errback)
+    return d
+```
+
 ## Examples
 
 `examples/hello_world_twisted.py` runs `Pyjo.HelloWorld` on the server of

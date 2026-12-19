@@ -427,6 +427,42 @@ with subtest('Reactor in control'):
     ok(server_running, 'loop is running')
     ok(client_running, 'loop is running')
 
+# Not in Mojolicious: a coroutine of Pyjoyment awaits a Deferred, and one of Twisted a promise, through the bridges of
+# the documentation of the module, as neither awaits the other
+with subtest('Deferred and promise'):
+    import Pyjo.Promise
+
+    from twisted.internet import defer, task
+    from twisted.internet import reactor as twisted_reactor
+
+    def promise_of(d):
+        promise = Pyjo.Promise.new()
+        d.addCallbacks(promise.resolve, lambda failure: promise.reject(failure.value))
+        return promise
+
+    def deferred_of(promise):
+        d = defer.Deferred()
+        promise.then(d.callback, d.errback)
+        return d
+
+    got = []
+
+    async def pyjoyment_coroutine(loop):
+        got.append(await promise_of(task.deferLater(twisted_reactor, 0.01, lambda: 'deferred')))
+        try:
+            await promise_of(task.deferLater(twisted_reactor, 0.01, lambda: 1 / 0))
+        except ZeroDivisionError:
+            got.append('failure')
+
+    async def twisted_coroutine():
+        got.append(await deferred_of(Pyjo.Promise.timer(0.01, 'promise')))
+
+    Pyjo.IOLoop.timer(0, pyjoyment_coroutine)
+    defer.Deferred.fromCoroutine(twisted_coroutine())
+    Pyjo.IOLoop.timer(0.3, lambda loop: loop.stop())
+    Pyjo.IOLoop.start()
+    is_deeply_ok(sorted(got), ['deferred', 'failure', 'promise'], 'values of each other')
+
 # Left out from Mojolicious: the abstract methods of Mojo::Reactor, as reactor_ev.t does not have them
 
 # Not in Mojolicious: a callback of next_tick from a signal handler, which Python runs in the middle of what the reactor
