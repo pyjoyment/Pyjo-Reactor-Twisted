@@ -45,6 +45,12 @@ dependencies of another. The conventions are those of Pyjoyment: read its
 - The callbacks that the reactor of Twisted keeps refer to the object weakly,
   as the reactor of Twisted lives as long as the process; a finalizer removes
   the descriptors and cancels the calls of an object that is freed.
+- A callback runs in the context of `contextvars` in which it is given, as in
+  `Pyjo.Reactor.Poll`, which `_io` and `_timers` keep next to it, as the
+  reactor of Twisted calls the descriptors and the calls of `callLater` in the
+  context of whoever runs it. A handle and a recurring timer run in a copy of
+  it each time, so that a variable that one run sets is not there in the next
+  one. `next_tick` and the coroutines have theirs from `Pyjo.Reactor.Poll`.
 
 ## Development
 

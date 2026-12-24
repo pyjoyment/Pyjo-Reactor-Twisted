@@ -12,6 +12,7 @@ import Pyjo.Reactor.Twisted  # noqa: E402
 from Pyjo.Loader import load_class  # noqa: E402
 from Pyjo.Test import *  # noqa: E402
 
+import contextvars  # noqa: E402
 import gc  # noqa: E402
 import signal  # noqa: E402
 import socket  # noqa: E402
@@ -426,6 +427,63 @@ with subtest('Reactor in control'):
     like_ok(str(client_err), r'^Pyjo.IOLoop already running', 'right error')
     ok(server_running, 'loop is running')
     ok(client_running, 'loop is running')
+
+# Not in Mojolicious: a callback runs in the context of contextvars in which it is given, one that runs many times in a
+# copy of it each time, and a coroutine in a copy of the one that starts it
+with subtest('Context variables'):
+    import Pyjo.Promise
+
+    var = contextvars.ContextVar('var', default='none')
+    got, failed = {}, []
+
+    def given(value, start):
+        contextvars.copy_context().run(lambda: (var.set(value), start()))
+
+    # What a callback or a coroutine sees, and sets for nobody else
+    def see(name):
+        got.setdefault(name, []).append(var.get())
+        var.set('changed')
+
+    def recurring(reactor):
+        see('recurring')
+        if len(got['recurring']) == 2:
+            reactor.remove(ids[0])
+
+    def handle(reactor, writable):
+        see('handle')
+        if len(got['handle']) == 2:
+            reactor.remove(second)
+
+    async def coroutine(name):
+        see(name)
+        await Pyjo.Promise.timer(0)
+        got[name].append(var.get())
+
+    ids = []
+    first, second = socket.socketpair()
+    with first, second:
+        reactor = Pyjo.IOLoop.singleton.reactor
+        is_ok(type(reactor), Pyjo.Reactor.Twisted.object, 'right object')
+        given('timer', lambda: reactor.timer(0, lambda reactor: see('timer')))
+        given('recurring', lambda: ids.append(reactor.recurring(0.001, recurring)))
+        given('handle', lambda: reactor.io(second, handle))
+        given('next_tick', lambda: reactor.next_tick(lambda reactor: see('next_tick')))
+        for value in ('a', 'b'):
+            coro = coroutine(f'coroutine {value}')
+            given(value, lambda coro=coro: reactor.run_coroutine(coro, lambda value: None, failed.append))
+        reactor.timer(0.1, lambda reactor: reactor.stop())
+        reactor.start()
+    expected = {
+        'timer': ['timer'],
+        'recurring': ['recurring', 'recurring'],
+        'handle': ['handle', 'handle'],
+        'next_tick': ['next_tick'],
+        'coroutine a': ['a', 'changed'],
+        'coroutine b': ['b', 'changed'],
+    }
+    is_deeply_ok(got, expected, 'right contexts')
+    is_deeply_ok(failed, [], 'no coroutine failed')
+    is_ok(var.get(), 'none', 'the context outside is as it was')
 
 # Not in Mojolicious: a coroutine of Pyjoyment awaits a Deferred, and one of Twisted a promise, through the bridges of
 # the documentation of the module, as neither awaits the other

@@ -103,6 +103,7 @@ import Pyjo.Reactor.Poll
 
 from Pyjo.Reactor import Handle, IOCallback, TimerCallback
 
+import contextvars
 import importlib.metadata
 import os
 import select
@@ -128,6 +129,7 @@ _active: 'weakref.ref[Pyjo_Reactor_Twisted] | None' = None
 
 class _Timer(TypedDict):
     cb: TimerCallback | None
+    context: contextvars.Context
     after: float
     recurring: bool
     call: Any
@@ -206,7 +208,7 @@ class Pyjo_Reactor_Twisted(Pyjo.Reactor.Poll.object):
         """
         fd = _fileno(handle)
         self._unwatch(fd)
-        self._io[fd] = {'cb': cb, 'mode': 0}
+        self._io[fd] = {'cb': cb, 'context': contextvars.copy_context(), 'mode': 0}
         self._descriptors[fd] = _Descriptor(weakref.ref(self), fd)
         return self.watch(handle, True, True)
 
@@ -353,7 +355,7 @@ class Pyjo_Reactor_Twisted(Pyjo.Reactor.Poll.object):
         if (io := self._io.get(fd)) is None:
             return
         self._ticks += 1
-        self._try('I/O watcher', io['cb'], writable)
+        io['context'].copy().run(self._try, 'I/O watcher', io['cb'], writable)
 
     def _timer(self, recurring: bool, after: float, cb: TimerCallback) -> str:
         id = self._id()
@@ -365,15 +367,18 @@ class Pyjo_Reactor_Twisted(Pyjo.Reactor.Poll.object):
         def fire() -> None:
             if (reactor := ref()) is None or (timer := reactor._timers.get(id)) is None:
                 return
+            context = timer['context']
             if timer['recurring']:
                 timer['call'] = reactor._twisted.callLater(timer['after'], timer['fire'])
+                context = context.copy()
             else:
                 del reactor._timers[id]
             reactor._ticks += 1
-            reactor._try('Timer', cb)
+            context.run(reactor._try, 'Timer', cb)
 
         self._timers[id] = {
             'cb': cb,
+            'context': contextvars.copy_context(),
             'after': after,
             'recurring': recurring,
             'call': self._twisted.callLater(after, fire),
