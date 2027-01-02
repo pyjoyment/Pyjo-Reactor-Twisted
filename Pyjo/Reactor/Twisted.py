@@ -176,6 +176,12 @@ class Pyjo_Reactor_Twisted(Pyjo.Reactor.Poll.object):
         self._twisted: Any = reactor
         self._descriptors: dict[int, _Descriptor] = {}
         self._ticks = 0
+
+        # Whether one_tick runs, an INT that came then, and an exception that Twisted would log and go on
+        self._ticking = False
+        self._interrupted = False
+        self._error: BaseException | None = None
+
         self._timers = {}  # pyright: ignore[reportIncompatibleVariableOverride]
         _active = weakref.ref(self)
         weakref.finalize(self, _release, reactor, self._descriptors, self._timers)
@@ -238,6 +244,7 @@ class Pyjo_Reactor_Twisted(Pyjo.Reactor.Poll.object):
         if twisted.running:
             return
 
+        ticking, self._ticking = self._ticking, True
         running = self._running
         if not running:
             self._running = 1
@@ -253,12 +260,19 @@ class Pyjo_Reactor_Twisted(Pyjo.Reactor.Poll.object):
                 if not len(self._timers) and not len(self._io):
                     return self.stop()
 
+                # An INT that came in a callback, or before the wait
+                if self._interrupted:
+                    raise KeyboardInterrupt
+
                 # I/O, at most until the next timer or for half a second, then the timers that are due, as the reactor of
                 # poll has them
                 timeout = twisted.timeout()
                 twisted.doIteration(0.5 if timeout is None else min(timeout, 0.5))
+                self._rethrow()
                 twisted.runUntilCurrent()
+                self._rethrow()
         finally:
+            self._ticking = ticking
             if not running:
                 self._running = running
 
@@ -351,11 +365,39 @@ class Pyjo_Reactor_Twisted(Pyjo.Reactor.Poll.object):
         descriptor.reading, descriptor.writing = read, write
         return self
 
+    # Twisted logs every exception of a callback and goes on, KeyboardInterrupt and SystemExit too, which are to end the
+    # program, so one_tick raises them once Twisted has returned
+    def _call(self, context: contextvars.Context, what: str, cb: Any, *args: Any) -> None:
+        try:
+            context.run(self._try, what, cb, *args)
+        except Exception:
+            raise
+        except BaseException as e:
+            if not self._ticking:
+                raise
+            self._error = e
+
     def _fire(self, fd: int, writable: bool) -> None:
         if (io := self._io.get(fd)) is None:
             return
         self._ticks += 1
-        io['context'].copy().run(self._try, 'I/O watcher', io['cb'], writable)
+        self._call(io['context'].copy(), 'I/O watcher', io['cb'], writable)
+
+    # An INT of Ctrl-C while one_tick runs, from the handler of the signal, wakes up the wait, as Python repeats the system
+    # call that a signal interrupts, and one_tick raises KeyboardInterrupt, where Twisted runs nothing that would log it
+    def _interruptible(self) -> bool:
+        return True
+
+    def _interrupt(self) -> bool:
+        if self._ticking:
+            self._interrupted = True
+            self._wake()
+        return self._ticking
+
+    def _rethrow(self) -> None:
+        if (error := self._error) is not None:
+            self._error = None
+            raise error
 
     def _timer(self, recurring: bool, after: float, cb: TimerCallback) -> str:
         id = self._id()
@@ -374,7 +416,7 @@ class Pyjo_Reactor_Twisted(Pyjo.Reactor.Poll.object):
             else:
                 del reactor._timers[id]
             reactor._ticks += 1
-            context.run(reactor._try, 'Timer', cb)
+            reactor._call(context, 'Timer', cb)
 
         self._timers[id] = {
             'cb': cb,

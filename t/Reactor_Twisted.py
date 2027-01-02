@@ -18,6 +18,7 @@ import signal  # noqa: E402
 import socket  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+import threading  # noqa: E402
 import time  # noqa: E402
 
 
@@ -545,6 +546,54 @@ with subtest('next_tick from a signal handler'):
     is_ok(err, None, 'no error')
     ok(ticks, 'callbacks of the signal handler')
     reactor.reset()
+
+# Not in Mojolicious: Ctrl-C in a callback, whose KeyboardInterrupt Twisted would log and go on, as it would a SystemExit
+with subtest('Ctrl-C'):
+
+    def interrupted(cb):
+        try:
+            cb()
+        except KeyboardInterrupt:
+            return True
+        return False
+
+    handler = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        id = Pyjo.IOLoop.timer(5, lambda loop: loop.stop())
+        Pyjo.IOLoop.timer(0, lambda loop: signal.raise_signal(signal.SIGINT))
+        ok(interrupted(Pyjo.IOLoop.start), 'KeyboardInterrupt in a timer')
+
+        reactor = Pyjo.IOLoop.singleton.reactor
+        first, second = socket.socketpair()
+        reactor.io(first, lambda reactor, writable: signal.raise_signal(signal.SIGINT)).watch(first, False, True)
+        ok(interrupted(Pyjo.IOLoop.start), 'KeyboardInterrupt in a callback of a handle')
+        reactor.remove(first)
+        first.close()
+        second.close()
+        Pyjo.IOLoop.remove(id)
+
+        if not hasattr(signal, 'pthread_kill'):
+            skip('signal.pthread_kill is required', 1)
+        else:
+            main = threading.main_thread().ident
+            thread = threading.Timer(0.2, lambda: signal.pthread_kill(main, signal.SIGINT))
+            id = Pyjo.IOLoop.timer(5, lambda loop: loop.stop())
+            thread.start()
+            ok(interrupted(Pyjo.IOLoop.start), 'KeyboardInterrupt while the reactor waits')
+            thread.join()
+            Pyjo.IOLoop.remove(id)
+
+        codes = []
+        id = Pyjo.IOLoop.timer(5, lambda loop: loop.stop())
+        Pyjo.IOLoop.timer(0, lambda loop: sys.exit(3))
+        try:
+            Pyjo.IOLoop.start()
+        except SystemExit as e:
+            codes.append(e.code)
+        is_deeply_ok(codes, [3], 'SystemExit in a timer')
+        Pyjo.IOLoop.remove(id)
+    finally:
+        signal.signal(signal.SIGINT, handler)
 
 # Not in Mojolicious: the reactor of Twisted that something else runs, as reactor.run(), where Pyjo.Promise.wait would
 # start the reactor again and again, which returns right away; in a process of its own with a timeout, as it would never
