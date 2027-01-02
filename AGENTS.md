@@ -51,6 +51,14 @@ dependencies of another. The conventions are those of Pyjoyment: read its
   context of whoever runs it. A handle and a recurring timer run in a copy of
   it each time, so that a variable that one run sets is not there in the next
   one. `next_tick` and the coroutines have theirs from `Pyjo.Reactor.Poll`.
+- Twisted logs every exception of a callback and goes on, `KeyboardInterrupt`
+  and `SystemExit` too, so `_call` keeps one that is not an `Exception` while
+  `one_tick` runs, which raises it once Twisted has returned.
+- `Pyjo.IOLoop` and `Pyjo.Promise.wait` set a handler of `SIGINT` of their own
+  where `_interruptible` is true, which calls `_interrupt`: it sets
+  `_interrupted` and wakes up the reactor of Twisted with its waker, and
+  `one_tick` raises `KeyboardInterrupt` before it waits again, so that Ctrl-C
+  never comes inside Twisted.
 
 ## Development
 
