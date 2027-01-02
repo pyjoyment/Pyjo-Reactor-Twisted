@@ -413,7 +413,7 @@ docs = ">=3.14"
 
 [package.metadata]
 requires-dist = [
-    { name = "pyjoyment", specifier = ">=0.7.1" },
+    { name = "pyjoyment", specifier = ">=0.8.0" },
     { name = "twisted", specifier = ">=26.10.0" },
 ]
 
